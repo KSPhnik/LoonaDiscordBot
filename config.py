@@ -1,0 +1,15 @@
+#COLORS
+#=======================================================================================================================
+white=0xFFFFFF
+black=0x020403
+red=0xFF3042
+pink=0xFAA6FF
+yellow=0xFFA000
+#ARTS_URL:
+#=======================================================================================================================
+join_art='https://i.postimg.cc/K8p3fDVk/join-art.jpg'
+remove_art='https://i.postimg.cc/jS3nc49n/remove-art.jpg'
+boost_art='https://i.postimg.cc/6ppGCmH8/boost-art.jpg'
+kick_art='https://i.postimg.cc/FsmRFk92/kick-art.jpg'
+ban_art='https://i.postimg.cc/jdqRwJHd/ban-art.jpg'
+unban_art='https://i.postimg.cc/Vk6MRv8S/unban-art.jpg'

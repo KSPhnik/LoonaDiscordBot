@@ -1,34 +1,108 @@
 from typing import Optional
-import disnake
 from disnake.ext import commands
 import datetime
 from disnake import Localized
+import disnake
 import config
 from Paginator import CreatePaginator
-from main import db, version
+import sqlite3
 
 
 class General(commands.Cog):
-    """Модуль бота с разными командами"""
+    """Bot module with various commands"""
     def __init__(self, bot):
         self.bot = bot
-        self.ctx = disnake.ApplicationCommandInteraction
 
+    @staticmethod
+    def _build_error_embed(err: str) -> disnake.Embed:
+        """Create a standardized warning embed"""
+        return disnake.Embed(
+            title='⚠️ ERROR! ⚠️',
+            description=f"**{err}**",
+            color=config.red,
+            timestamp=datetime.datetime.now()
+        )
+
+    @staticmethod
+    def _build_settings_embed(start_role,
+                              start_auto_give: str,
+                              boost_role,
+                              boost_auto_give: str
+                              ) -> disnake.Embed:
+
+            start_role_text = start_role.mention if start_role else "Not set"
+            start_auto_give_text = start_auto_give.upper() if start_auto_give else "Not set"
+            boost_role_text = boost_role.mention if boost_role else "Not set"
+            boost_auto_give_text = boost_auto_give.upper() if boost_auto_give else "Not set"
+
+            return disnake.Embed(
+                title="⚙️ SETTINGS ⚙️",
+                description=(f'**Start role selected: {start_role_text}**\n'
+                             f'**Start role auto-giving: {start_auto_give_text}**\n'
+                             f'**Boost role selected: {boost_role_text}**\n'
+                             f'**Boost role auto-giving: {boost_auto_give_text}**\n'
+                             ),
+                color=config.white,
+                timestamp=datetime.datetime.now()
+            )
+
+    @staticmethod
+    def _build_bot_info_embed(ctx,
+                              app_info,
+                              start_role,
+                              start_auto_give: str,
+                              boost_role,
+                              boost_auto_give: str
+                              ) -> disnake.Embed:
+
+        start_role_text = start_role.mention if start_role else "Not set"
+        start_auto_give_text = start_auto_give.upper() if start_auto_give else "Not set"
+        boost_role_text = boost_role.mention if boost_role else "Not set"
+        boost_auto_give_text = boost_auto_give.upper() if boost_auto_give else "Not set"
+
+        description = (f'**LIBRARY**\n'
+                       f'**Disnake (Python)**\n'
+                       f'**DEVELOPERS**\n'
+                       f'**NAME:** {app_info.owner.global_name or app_info.owner.name}\n'
+                       f'**MENTION: {app_info.owner.mention}**\n'
+                       )
+
+        if (ctx.author.guild_permissions.administrator
+                or ctx.author.guild_permissions.kick_members
+                or ctx.author.guild_permissions.ban_members):
+
+            description += (f'**FOR SERVER ADMINS**\n'
+                            f'**Start role selected: {start_role_text}**\n'
+                            f'**Start role auto-give: {start_auto_give_text}**\n'
+                            f'**Boost role selected: {boost_role_text}**\n'
+                            f'**Boost role auto-give: {boost_auto_give_text}**\n'
+                            )
+
+        return disnake.Embed(
+            title="⚙️ INFORMATION ABOUT LOONA ⚙️",
+            description=description,
+            color=config.white,
+            timestamp=datetime.datetime.now()
+        ).set_image(url=app_info.owner.display_avatar.url)
 
     @commands.slash_command(name="avatar", description="Display user avatar")
-    async def user_avatar(self, ctx, user: disnake.User = commands.Param(description='Enter the user')):
-        """Отправляет ембед сообщение со ссылкой на аватарку пользователя в полном разрешении
+    async def user_avatar(self,
+                          ctx,
+                          user: disnake.User = commands.Param(
+                              default=None,
+                              description='Enter the user'),
+    ) -> None:
+        """Post a message containing a link to the user's avatar in full resolution"""
+        await ctx.response.defer(with_message=True, ephemeral=True)
 
-        :param ctx: disnake.ApplicationCommandInteraction
-        :param user: disnake.User
-        :return: None"""
+        if user is None:
+            user = ctx.author
+
+        user_avatar_url = user.display_avatar
+        user_name = user.global_name or user.name
+        user_id = user.id
 
         try:
-            await ctx.response.defer(with_message=True, ephemeral=True)
-            user_avatar_url = user.avatar.url
-            user_name = user.global_name
-            user_id = user.id
-
             embed_avatar = disnake.Embed(title=user_name,
                                          description=f'[Link to full image]({user_avatar_url})',
                                          color=config.white,
@@ -36,648 +110,164 @@ class General(commands.Cog):
             embed_avatar.set_image(url=user_avatar_url)
             embed_avatar.set_footer(text="User ID: " + str(user_id))
             await ctx.followup.send(embed=embed_avatar)
-            return
 
-        except Exception as e:
-            await ctx.send(embed=(disnake.Embed(title='⚠️ ERROR! ⚠️',
-                                                description=f'{e}',
-                                                color=config.red,
-                                                timestamp=datetime.datetime.now())))
-            return
+        except Exception as err:
+            await ctx.followup.send(embed=self._build_error_embed(str(err)))
+
 
     @commands.slash_command(name="auto_role", description="Select a role for those who enter the server or boost it")
-    async def start_role(self ,ctx, start_role: Optional[disnake.Role] = commands.Param(description='Enter the role that will be assigned to the member when logging into the server', default=None),
-    start_auto_give: str = commands.Param(description='Enables and disables the issuance of the start role', choices=(
+    @commands.has_permissions(manage_roles=True)
+    @commands.bot_has_permissions(manage_roles=True, send_messages=True)
+    async def start_role(self ,ctx, start_role: Optional[disnake.Role] = commands.Param(
+        description='Enter the role that will be assigned to the member when logging into the server',
+        default=None),
+    start_auto_give: str = commands.Param(
+        description='Enables and disables the issuance of the start role',
+        choices=(
+                Localized('Enabled', key='ENABLED'),
+                Localized('Disabled', key='DISABLED'),
+        ),default=None),
+    boost_role: Optional[disnake.Role] = commands.Param(
+        description='Enter the role that will be assigned to the member when the server is boosted',
+        default=None),
+    boost_auto_give: str = commands.Param(
+        description='Enables and disables the issuance of the boost role',
+        choices=(
         Localized('Enabled', key='ENABLED'),
         Localized('Disabled', key='DISABLED'),
-    ),default=None), boost_role: Optional[disnake.Role] = commands.Param(description='Enter the role that will be assigned to the member when the server is boosted', default=None),
-    boost_auto_give: str = commands.Param(description='Enables and disables the issuance of the boost role',choices=(
-        Localized('Enabled', key='ENABLED'),
-        Localized('Disabled', key='DISABLED'),
-    ),default=None)):
-        """Записывает в базу данных айди выбранных ролей и параметр включена ли авто выдача роли на сервере и отправляет
-        ембед сообщение
-
-        :param ctx: disnake.ApplicationCommandInteraction
-        :param start_role: disnake.Role
-        :param start_auto_give: str
-        :param boost_role: disnake.Role
-        :param boost_auto_give: str
-        :return: None"""
-
-        c = db.cursor()
-        server_name = ctx.guild.name
-        server_name_no_space = server_name.replace(" ", "")
-        c.execute("""CREATE TABLE IF NOT EXISTS {} (start_role_id INTEGER, start_auto_give STRING, boost_role_id INTEGER, boost_auto_give STRING)""".format(server_name_no_space))
-        db.commit()
-        select_start_role = c.execute("""SELECT start_role_id FROM {}""".format(server_name_no_space)).fetchone()
-        select_start_auto_give = c.execute("""SELECT start_auto_give FROM {}""".format(server_name_no_space)).fetchone()
-        select_boost_role = c.execute("""SELECT boost_role_id FROM {}""".format(server_name_no_space)).fetchone()
-        select_boost_auto_give = c.execute("""SELECT boost_auto_give FROM {}""".format(server_name_no_space)).fetchone()
+    ),default=None)) -> None:
+        """Saves the selected roles and the parameter enabled in automatic mode to the database,
+         displays the roles on the screen, and sends a message."""
         await ctx.response.defer(with_message=True, ephemeral=True)
-        if ctx.author.id == ctx.guild.owner.id:
-            try:
-                if (start_role is not None
-                and start_auto_give is not None
-                and boost_role is not None
-                and boost_auto_give is not None
-                and select_start_role is None
-                and select_start_auto_give is None
-                and select_boost_role is None
-                and select_boost_auto_give is None):
-                    start_role_id = start_role.id
-                    boost_role_id = boost_role.id
-                    c.execute("""INSERT INTO {} VALUES (?, ?, ?, ?)""".format(server_name_no_space), (start_role_id,
-                                                                     start_auto_give, boost_role_id, boost_auto_give))
-                    db.commit()
-                    await ctx.followup.send(embed=disnake.Embed(title="⚙️ SETTINGS ⚙️",
-                                                                description=f"""**Start role selected: {start_role.mention}\n**
-                                                                                **Start role auto-giving: {start_auto_give.upper()}\n**
-                                                                                **Boost role selected: {boost_role.mention}\n**
-                                                                                **Boost role auto-giving: {boost_auto_give.upper()}**""",
-                                                                color=config.white,
-                                                                timestamp=datetime.datetime.now()))
-                    return
-                elif (start_role is not None
-                and start_auto_give is not None
-                and boost_role is not None
-                and boost_auto_give is None
-                and select_start_role is None
-                and select_start_auto_give is None
-                and select_boost_role is None):
-                    start_role_id = start_role.id
-                    boost_role_id = boost_role.id
-                    c.execute("""INSERT INTO {} VALUES (?, ?, ?, ?)""".format(server_name_no_space), (start_role_id,
-                                                                     start_auto_give, boost_role_id, boost_auto_give))
-                    db.commit()
-                    await ctx.followup.send(embed=disnake.Embed(title="⚙️ SETTINGS ⚙️",
-                                                                description=f"""**Start role selected: {start_role.mention}**\n
-                                                                                **Start role auto-giving: {start_auto_give.upper()}**\n
-                                                                                **Boost role selected: {boost_role.mention}**""",
-                                                                color=config.white,
-                                                                timestamp=datetime.datetime.now()))
-                    return
-                elif (start_role is not None
-                and start_auto_give is not None
-                and boost_role is None
-                and boost_auto_give
-                and select_start_role is None
-                and select_start_auto_give is None
-                and select_boost_auto_give is None):
-                    start_role_id = start_role.id
-                    c.execute("""INSERT INTO {} VALUES (?, ?, ?, ?)""".format(server_name_no_space), (start_role_id,
-                                                                        start_auto_give, boost_role, boost_auto_give))
-                    db.commit()
-                    await ctx.followup.send(embed=disnake.Embed(title="⚙️ SETTINGS ⚙️",
-                                                                description=f"""**Start role selected: {start_role.mention}\n**
-                                                                                **Start role auto-giving: {start_auto_give.upper()}\n**
-                                                                                **Boost role auto-giving: {boost_auto_give.upper()}**""",
-                                                                color=config.white,
-                                                                timestamp=datetime.datetime.now()))
-                    return
-                elif (start_role is not None
-                and start_auto_give is not None
-                and boost_role is None
-                and boost_auto_give is None
-                and select_start_role is None
-                and select_start_auto_give is None):
-                    start_role_id = start_role.id
-                    c.execute("""INSERT INTO {} VALUES (?, ?, ?, ?)""".format(server_name_no_space), (start_role_id,
-                                                                        start_auto_give, boost_role, boost_auto_give))
-                    db.commit()
-                    await ctx.followup.send(embed=disnake.Embed(title="⚙️ SETTINGS ⚙️",
-                                                                description=f"""**Start role selected: {start_role.mention}\n**
-                                                                                **Start role auto-giving: {start_auto_give.upper()}**""",
-                                                                color=config.white,
-                                                                timestamp=datetime.datetime.now()))
-                    return
-                elif (start_role is not None
-                and start_auto_give is None
-                and boost_role is not None
-                and boost_auto_give is not None
-                and select_start_role is None
-                and select_boost_role is None
-                and select_boost_auto_give is None):
-                    start_role_id = start_role.id
-                    boost_role_id = boost_role.id
-                    c.execute("""INSERT INTO {} VALUES (?, ?, ?, ?)""".format(server_name_no_space), (start_role_id,
-                                                                     start_auto_give, boost_role_id, boost_auto_give))
-                    db.commit()
-                    await ctx.followup.send(embed=disnake.Embed(title="⚙️ SETTINGS ⚙️",
-                                                                description=f"""**Start role selected: {start_role.mention}\n**
-                                                                                **Boost role selected: {boost_role.mention}\n**
-                                                                                **Boost role auto-giving: {boost_auto_give.upper()}**""",
-                                                                color=config.white,
-                                                                timestamp=datetime.datetime.now()))
-                    return
-                elif (start_role is not None
-                and start_auto_give is None
-                and boost_role is not None
-                and boost_auto_give is None
-                and select_start_role is None
-                and select_boost_role is None):
-                    start_role_id = start_role.id
-                    boost_role_id = boost_role.id
-                    c.execute("""INSERT INTO {} VALUES (?, ?, ?, ?)""".format(server_name_no_space), (start_role_id,
-                                                                     start_auto_give, boost_role_id, boost_auto_give))
-                    db.commit()
-                    await ctx.followup.send(embed=disnake.Embed(title="⚙️ SETTINGS ⚙️",
-                                                                description=f"""**Start role selected: {start_role.mention}\n**
-                                                                                **Boost role selected: {boost_role.mention}**""",
-                                                                color=config.white,
-                                                                timestamp=datetime.datetime.now()))
-                    return
-                elif (start_role is not None
-                and start_auto_give is None
-                and boost_role is None
-                and boost_auto_give is not None
-                and select_start_role is None
-                and select_boost_auto_give is None):
-                    start_role_id = start_role.id
-                    c.execute("""INSERT INTO {} VALUES (?, ?, ?, ?)""".format(server_name_no_space), (start_role_id,
-                                                                        start_auto_give, boost_role, boost_auto_give))
-                    db.commit()
-                    await ctx.followup.send(embed=disnake.Embed(title="⚙️ SETTINGS ⚙️",
-                                                                description=f"""**Start role selected: {start_role.mention}**\n
-                                                                                **Boost role auto-giving: {boost_auto_give.upper()}**""",
-                                                                color=config.white,
-                                                                timestamp=datetime.datetime.now()))
-                    return
-                elif (start_role is not None
-                and start_auto_give is None
-                and boost_role is None
-                and boost_auto_give is None
-                and select_start_role is None):
-                    start_role_id = start_role.id
-                    c.execute("""INSERT INTO {} VALUES (?, ?, ?, ?)""".format(server_name_no_space), (start_role_id,
-                                                                        start_auto_give, boost_role, boost_auto_give))
-                    db.commit()
-                    await ctx.followup.send(embed=disnake.Embed(title="⚙️ SETTINGS ⚙️",
-                                                                description=f"""**Start role selected: {start_role.mention}**""",
-                                                                color=config.white,
-                                                                timestamp=datetime.datetime.now()))
-                    return
-                elif (start_role is None
-                and start_auto_give is not None
-                and boost_role is not None
-                and boost_auto_give is not None
-                and select_start_auto_give is None
-                and select_boost_role is None
-                and select_boost_auto_give is None):
-                    boost_role_id = boost_role.id
-                    c.execute("""INSERT INTO {} VALUES (?, ?, ?, ?)""".format(server_name_no_space), (start_role,
-                                                                  start_auto_give, boost_role_id, boost_auto_give))
-                    db.commit()
-                    await ctx.followup.send(embed=disnake.Embed(title="⚙️ SETTINGS ⚙️",
-                                                                description=f"""**Start role auto-giving: {start_auto_give.upper()}\n**
-                                                                                **Boost role selected: {boost_role.mention}\n**
-                                                                                **Boost role auto-giving: {boost_auto_give.upper()}**""",
-                                                                color=config.white,
-                                                                timestamp=datetime.datetime.now()))
-                    return
-                elif (start_role is None
-                and start_auto_give is not None
-                and boost_role is not None
-                and boost_auto_give is None
-                and select_start_auto_give is None
-                and select_boost_role is None):
-                    c.execute("""INSERT INTO {} VALUES (?, ?, ?, ?)""".format(server_name_no_space), (start_role,
-                                                                     start_auto_give, boost_role, boost_auto_give))
-                    db.commit()
-                    await ctx.followup.send(embed=disnake.Embed(title="⚙️ SETTINGS ⚙️",
-                                                                description=f"""**Start role auto-giving: {start_auto_give.upper()}\n**
-                                                                                **Boost role selected: {boost_role.mention}**""",
-                                                                color=config.white,
-                                                                timestamp=datetime.datetime.now()))
-                    return
-                elif (start_role is None
-                and start_auto_give is not None
-                and boost_role is None
-                and boost_auto_give is not None
-                and select_start_auto_give is None
-                and select_boost_auto_give is None):
-                    c.execute("""INSERT INTO {} VALUES (?, ?, ?, ?)""".format(server_name_no_space), (start_role,
-                                                                     start_auto_give, boost_role, boost_auto_give))
-                    db.commit()
-                    await ctx.followup.send(embed=disnake.Embed(title="⚙️ SETTINGS ⚙️",
-                                                                description=f"""**Start role auto-giving: {start_auto_give.upper()}\n**
-                                                                                **Boost role auto-giving: {boost_auto_give.upper()}**""",
-                                                                color=config.white,
-                                                                timestamp=datetime.datetime.now()))
-                    return
-                elif (start_role is None
-                and start_auto_give is not None
-                and boost_role is None
-                and boost_auto_give is None
-                and select_start_auto_give is None):
-                    c.execute("""INSERT INTO {} VALUES (?, ?, ?, ?)""".format(server_name_no_space), (start_role,
-                                                                     start_auto_give, boost_role, boost_auto_give))
-                    db.commit()
-                    await ctx.followup.send(embed=disnake.Embed(title="⚙️ SETTINGS ⚙️",
-                                                                description=f"""**Start role auto-giving: {start_auto_give.upper()}\n**""",
-                                                                color=config.white,
-                                                                timestamp=datetime.datetime.now()))
-                    return
-                elif (start_role is None
-                and start_auto_give is None
-                and boost_role is not None
-                and boost_auto_give is not None
-                and select_boost_role is None
-                and select_boost_auto_give is None):
-                    boost_role_id = boost_role.id
-                    c.execute("""INSERT INTO {} VALUES (?, ?, ?, ?)""".format(server_name_no_space), (start_role,
-                                                                  start_auto_give, boost_role_id, boost_auto_give))
-                    db.commit()
-                    await ctx.followup.send(embed=disnake.Embed(title="⚙️ SETTINGS ⚙️",
-                                                                description=f"""**Boost role selected: {boost_role.mention}\n**
-                                                                                **Boost role auto-giving: {boost_auto_give.upper()}**""",
-                                                                color=config.white,
-                                                                timestamp=datetime.datetime.now()))
-                    return
-                elif (start_role is None
-                and start_auto_give is None
-                and boost_role is not None
-                and boost_auto_give is None
-                and select_boost_role is None):
-                    boost_role_id = boost_role.id
-                    c.execute("""INSERT INTO {} VALUES (?, ?, ?, ?)""".format(server_name_no_space), (start_role,
-                                                                  start_auto_give, boost_role_id, boost_auto_give))
-                    db.commit()
-                    await ctx.followup.send(embed=disnake.Embed(title="⚙️ SETTINGS ⚙️",
-                                                                description=f"""**Boost role selected: {boost_role.mention}**""",
-                                                                color=config.white,
-                                                                timestamp=datetime.datetime.now()))
-                    return
-                elif (start_role is None
-                and start_auto_give is None
-                and boost_role is None
-                and boost_auto_give is not None
-                and select_start_auto_give is None):
-                    c.execute("""INSERT INTO {} VALUES (?, ?, ?, ?)""".format(server_name_no_space), (start_role,
-                                                                     start_auto_give, boost_role, boost_auto_give))
-                    db.commit()
-                    await ctx.followup.send(embed=disnake.Embed(title="⚙️ SETTINGS ⚙️",
-                                                                description=f"""**Boost role auto-giving: {boost_auto_give.upper()}**""",
-                                                                color=config.white,
-                                                                timestamp=datetime.datetime.now()))
-                    return
-                elif (start_role is not None
-                and start_auto_give is not None
-                and boost_role is not None
-                and boost_auto_give is not None
-                and select_start_role is not None
-                and select_start_auto_give is not None
-                and select_boost_role is not None
-                and select_boost_auto_give is not None):
-                    start_role_id = start_role.id
-                    boost_role_id = boost_role.id
-                    c.execute("""UPDATE {} SET start_role_id = ?, start_auto_give = ?, boost_role_id = ?, boost_auto_give = ?""".format(server_name_no_space), (start_role_id, start_auto_give, boost_role_id, boost_auto_give,))
-                    db.commit()
-                    await ctx.followup.send(embed=disnake.Embed(title="⚙️ SETTINGS ⚙️",
-                                                                description=f"""**Start role selected: {start_role.mention}\n**
-                                                                                **Start role auto-giving: {start_auto_give.upper()}\n**
-                                                                                **Boost role selected: {boost_role.mention}\n**
-                                                                                **Boost role auto-giving: {boost_auto_give.upper()}**""",
-                                                                color=config.white,
-                                                                timestamp=datetime.datetime.now()))
-                    return
-                elif (start_role is not None
-                and start_auto_give is not None
-                and boost_role is not None
-                and boost_auto_give is None
-                and select_start_role is not None
-                and select_start_auto_give is not None
-                and select_boost_role is not None):
-                    start_role_id = start_role.id
-                    boost_role_id = boost_role.id
-                    c.execute("""UPDATE {} SET start_role_id = ?, start_auto_give = ?, boost_role_id = ?""".format(server_name_no_space), (start_role_id, start_auto_give, boost_role_id,))
-                    db.commit()
-                    await ctx.followup.send(embed=disnake.Embed(title="⚙️ SETTINGS ⚙️",
-                                                                description=f"""**Start role selected: {start_role.mention}\n**
-                                                                                **Start role auto-giving: {start_auto_give.upper()}\n**
-                                                                                **Boost role selected: {boost_role.mention}**""",
-                                                                color=config.white,
-                                                                timestamp=datetime.datetime.now()))
-                    return
-                elif (start_role is not None
-                and start_auto_give is not None
-                and boost_role is None
-                and boost_auto_give is not None
-                and select_start_role is not None
-                and select_start_auto_give is not None
-                and select_boost_auto_give is not None):
-                    start_role_id = start_role.id
-                    c.execute("""UPDATE {} SET start_role_id = ?, start_auto_give = ?, boost_auto_give = ?""".format(server_name_no_space), (start_role_id, start_auto_give, boost_auto_give,))
-                    db.commit()
-                    await ctx.followup.send(embed=disnake.Embed(title="⚙️ SETTINGS ⚙️",
-                                                                description=f"""**Start role selected: {start_role.mention}\n**
-                                                                                **Start role auto-giving: {start_auto_give.upper()}\n**
-                                                                                **Boost role auto-giving: {boost_auto_give.upper()}**""",
-                                                                color=config.white,
-                                                                timestamp=datetime.datetime.now()))
-                    return
-                elif (start_role is not None
-                and start_auto_give is not None
-                and boost_role is None
-                and boost_auto_give is None
-                and select_start_role is not None
-                and select_start_auto_give is not None):
-                    start_role_id = start_role.id
-                    c.execute("""UPDATE {} SET start_role_id = ?, start_auto_give = ?""".format(server_name_no_space), (start_role_id, start_auto_give,))
-                    db.commit()
-                    await ctx.followup.send(embed=disnake.Embed(title="⚙️ SETTINGS ⚙️",
-                                                                description=f"""**Start role selected: {start_role.mention}\n**
-                                                                                **Start role auto-giving: {start_auto_give.upper()}**""",
-                                                                color=config.white,
-                                                                timestamp=datetime.datetime.now()))
-                    return
-                elif (start_role is not None
-                and start_auto_give is None
-                and boost_role is not None
-                and boost_auto_give is not None
-                and select_start_role is not None
-                and select_boost_role is not None
-                and select_boost_auto_give is not None):
-                    start_role_id = start_role.id
-                    boost_role_id = boost_role.id
-                    c.execute("""UPDATE {} SET start_role_id = ?, boost_role_id = ?, boost_auto_give = ?""".format(server_name_no_space), (start_role_id, boost_role_id, boost_auto_give,))
-                    db.commit()
-                    await ctx.followup.send(embed=disnake.Embed(title="⚙️ SETTINGS ⚙️",
-                                                                description=f"""**Start role selected: {start_role.mention}\n**
-                                                                                **Boost role selected: {boost_role.mention}\n**
-                                                                                **Boost role auto-giving: {boost_auto_give.upper()}**""",
-                                                                color=config.white,
-                                                                timestamp=datetime.datetime.now()))
-                    return
-                elif (start_role is not None
-                and start_auto_give is None
-                and boost_role is not None
-                and boost_auto_give is None
-                and select_start_role is not None
-                and select_boost_role is not None):
-                    start_role_id = start_role.id
-                    boost_role_id = boost_role.id
-                    c.execute("""UPDATE {} SET start_role_id = ?, boost_role_id = ?""".format(server_name_no_space), (start_role_id, boost_role_id,))
-                    db.commit()
-                    await ctx.followup.send(embed=disnake.Embed(title="⚙️ SETTINGS ⚙️",
-                                                                description=f"""**Start role selected: {start_role.mention}\n**
-                                                                                **Boost role selected: {boost_role.mention}**""",
-                                                                color=config.white,
-                                                                timestamp=datetime.datetime.now()))
-                    return
-                elif (start_role is not None
-                and start_auto_give is None
-                and boost_role is None
-                and boost_auto_give is not None
-                and select_start_role is not None
-                and select_boost_auto_give is not None):
-                    start_role_id = start_role.id
-                    c.execute("""UPDATE {} SET start_role_id = ?, boost_auto_give = ?""".format(server_name_no_space), (start_role_id, boost_auto_give,))
-                    db.commit()
-                    await ctx.followup.send(embed=disnake.Embed(title="⚙️ SETTINGS ⚙️",
-                                                                description=f"""**Start role selected: {start_role.mention}\n**
-                                                                                **Boost role auto-giving: {boost_auto_give.upper()}**""",
-                                                                color=config.white,
-                                                                timestamp=datetime.datetime.now()))
-                    return
-                elif (start_role is not None
-                and start_auto_give is None
-                and boost_role is None
-                and boost_auto_give is None
-                and select_start_role is not None):
-                    start_role_id = start_role.id
-                    c.execute("""UPDATE {} SET start_role_id = ?""".format(server_name_no_space), (start_role_id,))
-                    db.commit()
-                    await ctx.followup.send(embed=disnake.Embed(title="⚙️ SETTINGS ⚙️",
-                                                                description=f"""**Start role selected: {start_role.mention}**""",
-                                                                color=config.white,
-                                                                timestamp=datetime.datetime.now()))
-                    return
-                elif (start_role is None
-                and start_auto_give is not None
-                and boost_role is not None
-                and boost_auto_give is not None
-                and select_start_auto_give is not None
-                and select_boost_role is not None
-                and select_boost_auto_give is not None):
-                    boost_role_id = boost_role.id
-                    c.execute("""UPDATE {} SET start_auto_give = ?, boost_role_id = ?, boost_auto_give = ?""".format(server_name_no_space), (start_auto_give, boost_role_id, boost_auto_give,))
-                    db.commit()
-                    await ctx.followup.send(embed=disnake.Embed(title="⚙️ SETTINGS ⚙️",
-                                                                description=f"""**Start role auto-giving: {start_auto_give.upper()}\n**
-                                                                                **Boost role selected: {boost_role.mention}\n**
-                                                                                **Boost role auto-giving: {boost_auto_give.upper()}**""",
-                                                                color=config.white,
-                                                                timestamp=datetime.datetime.now()))
-                    return
-                elif (start_role is None
-                and start_auto_give is not None
-                and boost_role is not None
-                and boost_auto_give is None
-                and select_start_auto_give is not None
-                and select_boost_role is not None):
-                    c.execute("""UPDATE {} SET start_auto_give = ?, boost_role_id = ?""".format(server_name_no_space), (start_auto_give, boost_role,))
-                    db.commit()
-                    await ctx.followup.send(embed=disnake.Embed(title="⚙️ SETTINGS ⚙️",
-                                                                description=f"""**Start role auto-giving: {start_auto_give.upper()}\n**
-                                                                                **Boost role selected: {boost_role.mention}**""",
-                                                                color=config.white,
-                                                                timestamp=datetime.datetime.now()))
-                    return
-                elif (start_role is None
-                and start_auto_give is not None
-                and boost_role is None
-                and boost_auto_give is not None
-                and select_start_auto_give is not None
-                and select_boost_auto_give is not None):
-                    c.execute("""UPDATE {} SET start_auto_give = ?, boost_auto_give = ?""".format(server_name_no_space), (start_auto_give, boost_auto_give,))
-                    db.commit()
-                    await ctx.followup.send(embed=disnake.Embed(title="⚙️ SETTINGS ⚙️",
-                                                                description=f"""**Start role auto-giving: {start_auto_give.upper()}\n**
-                                                                                **Boost role auto-giving: {boost_auto_give.upper()}**""",
-                                                                color=config.white,
-                                                                timestamp=datetime.datetime.now()))
-                    return
-                elif (start_role is None
-                and start_auto_give is not None
-                and boost_role is None
-                and boost_auto_give is None
-                and select_start_auto_give is not None):
-                    c.execute("""UPDATE {} SET start_auto_give = ?""".format(server_name_no_space), (start_auto_give,))
-                    db.commit()
-                    await ctx.followup.send(embed=disnake.Embed(title="⚙️ SETTINGS ⚙️",
-                                                                description=f"""**Start role auto-giving: {start_auto_give.upper()}**""",
-                                                                color=config.white,
-                                                                timestamp=datetime.datetime.now()))
-                    return
-                elif (start_role is None
-                and start_auto_give is None
-                and boost_role is not None
-                and boost_auto_give is not None
-                and select_boost_role is not None
-                and select_boost_auto_give is not None):
-                    boost_role_id = boost_role.id
-                    c.execute("""UPDATE {} SET boost_role_id = ?, boost_auto_give = ?""".format(server_name_no_space), (boost_role_id, boost_auto_give,))
-                    db.commit()
-                    await ctx.followup.send(embed=disnake.Embed(title="⚙️ SETTINGS ⚙️",
-                                                                description=f"""**Boost role selected: {boost_role.mention}\n**
-                                                                                **Boost role auto-giving: {boost_auto_give.upper()}**""",
-                                                                color=config.white,
-                                                                timestamp=datetime.datetime.now()))
-                    return
-                elif (start_role is None
-                and start_auto_give is None
-                and boost_role is not None
-                and boost_auto_give is None
-                and select_boost_role is not None):
-                    boost_role_id = boost_role.id
-                    c.execute("""UPDATE {} SET boost_role_id = ?""".format(server_name_no_space), (boost_role_id,))
-                    db.commit()
-                    await ctx.followup.send(embed=disnake.Embed(title="⚙️ SETTINGS ⚙️",
-                                                                description=f"""**Boost role selected: {boost_role.mention}**""",
-                                                                color=config.white,
-                                                                timestamp=datetime.datetime.now()))
-                    return
-                elif (start_role is None
-                and start_auto_give is None
-                and boost_role is None
-                and boost_auto_give is not None
-                and select_start_auto_give is not None):
-                    c.execute("""UPDATE {} SET boost_auto_give = ?""".format(server_name_no_space), (boost_auto_give,))
-                    db.commit()
-                    await ctx.followup.send(embed=disnake.Embed(title="⚙️ SETTINGS ⚙️",
-                                                                description=f"""**Boost role auto-giving: {boost_auto_give.upper()}**""",
-                                                                color=config.white,
-                                                                timestamp=datetime.datetime.now()))
-                    return
-                elif (start_role is None
-                and start_auto_give is None
-                and boost_role is None
-                and boost_auto_give is None):
-                    await ctx.followup.send(embed=disnake.Embed(title='⚠️ ERROR! ⚠️',
-                                                                description=f'**No options selected**',
-                                                                color=config.red,
-                                                                timestamp=datetime.datetime.now()))
-                    return
 
-            except Exception as e:
-                await ctx.followup.send(embed=disnake.Embed(title='⚠️ ERROR! ⚠️',
-                                                        description=f'**{e}**',
-                                                        color=config.red,
-                                                        timestamp=datetime.datetime.now()))
-                return
+        guild_id = ctx.guild.id
 
-        else:
-            await ctx.followup.send(embed=disnake.Embed(title='⚠️ ERROR! ⚠️',
-                                                        description=f'To use this command, you must be the owner of this server',
-                                                        color=config.red,
-                                                        timestamp=datetime.datetime.now()))
-            return
+        try:
+            db = sqlite3.connect('Loona_bot.db')
+            cursor = db.cursor()
+
+            start_role = start_role.id if start_role else None
+            boost_role = boost_role.id if boost_role else None
+
+            cursor.execute("""CREATE TABLE IF NOT EXISTS guild_settings (start_role_id INTEGER, start_auto_give STRING,
+            boost_role_id INTEGER, boost_auto_give STRING, guild_id INTEGER PRIMARY KEY)""")
+
+            cursor.execute(
+                """SELECT start_role_id, start_auto_give, boost_role_id, boost_auto_give FROM guild_settings WHERE guild_id = ?""",
+                (guild_id,))
+
+            row = cursor.fetchone()
+            start_role_id = start_role if start_role is not None else (row[0] if row else None)
+            final_start_auto_give = start_auto_give if start_auto_give is not None else (row[1] if row else None)
+            boost_role_id = boost_role if boost_role is not None else (row[2] if row else None)
+            final_boost_auto_give = boost_auto_give if boost_auto_give is not None else (row[3] if row else None)
+
+            cursor.execute("""INSERT OR REPLACE INTO guild_settings VALUES (?, ?, ?, ?, ?)""", (start_role_id,
+                                                                                                final_start_auto_give,
+                                                                                                boost_role_id,
+                                                                                                final_boost_auto_give,
+                                                                                                guild_id,))
+
+            db.commit()
+
+            final_start_role = ctx.guild.get_role(start_role_id)
+            final_boost_role = ctx.guild.get_role(boost_role_id)
+
+            await ctx.followup.send(embed=self._build_settings_embed(final_start_role,
+                                                                     final_start_auto_give,
+                                                                     final_boost_role,
+                                                                     final_boost_auto_give)
+            )
+
+        except Exception as err:
+            await ctx.followup.send(embed=self._build_error_embed(str(err)))
 
 
     @commands.slash_command(name="info", description="Show information about Loona")
     async def info(self, ctx):
-        """Отправляет ембед сообщение с информацией о боте
-
-        :param ctx: disnake.ApplicationCommandInteraction
-        :return: None"""
-
-        c = db.cursor()
-        server_name = ctx.guild.name
-        server_name_no_space = server_name.replace(" ", "")
-        select_start_role = c.execute("""SELECT start_role_id FROM {}""".format(server_name_no_space)).fetchone()
-        select_start_auto_give = c.execute("""SELECT start_auto_give FROM {}""".format(server_name_no_space)).fetchone()
-        select_boost_role = c.execute("""SELECT boost_role_id FROM {}""".format(server_name_no_space)).fetchone()
-        select_boost_auto_give = c.execute("""SELECT boost_auto_give FROM {}""".format(server_name_no_space)).fetchone()
-        start_role_on_server = disnake.utils.get(ctx.guild.roles, id=select_start_role[0])
-        boost_role_on_server = disnake.utils.get(ctx.guild.roles, id=select_boost_role[0])
+        """Send a message containing information about the bot"""
         await ctx.response.defer(with_message=True, ephemeral=True)
+
+        guild_id = ctx.guild.id
+
+        app_info = getattr(self.bot, "app_info", None) or await self.bot.application_info()
+
         try:
-            if ctx.author.id == ctx.guild.owner.id:
-                embed_bot_info = disnake.Embed(description=f"""**VERSION**
-                                                           {version}
-                                                           **LIBRARY**
-                                                           Disnake (Python)
-                                                           **DEVELOPERS**
-                                                           ksphnik
-                                                           
-                                                           **FOR SERVER OWNER**
-                                                           **Start role selected: {start_role_on_server}**
-                                                           **Start role auto-give: {select_start_auto_give[0]}**
-                                                           **Boost role selected: {boost_role_on_server}**
-                                                           **Boost role auto-give: {select_boost_auto_give[0]}**""",
-                                               color=config.white,
-                                               timestamp=datetime.datetime.now())
-                embed_bot_info.set_author(name="Loona", icon_url=ctx.bot.user.avatar.url)
-                await ctx.followup.send(embed=embed_bot_info)
-                return
-            else:
-                embed_bot_info = disnake.Embed(description=f"""**VERSION**
-                                                           {version}
-                                                           **LIBRARY**
-                                                           Disnake (Python)
-                                                           **DEVELOPERS**
-                                                           ksphnik""",
-                                               color=config.white,
-                                               timestamp=datetime.datetime.now())
-                embed_bot_info.set_author(name="Loona", icon_url=ctx.bot.user.avatar.url)
-                await ctx.followup.send(embed=embed_bot_info)
-                return
-        except Exception as e:
-            await ctx.followup.send(embed=disnake.Embed(title='⚠️ ERROR! ⚠️',
-                                                        description=f'**{e}**',
-                                                        color=config.red,
-                                                        timestamp=datetime.datetime.now()))
-            return
+            db = sqlite3.connect('Loona_bot.db')
+            cursor = db.cursor()
+            cursor.execute("""SELECT start_role_id, start_auto_give, boost_role_id, boost_auto_give FROM guild_settings
+            WHERE guild_id = ?""",(guild_id,))
+
+            row = cursor.fetchone()
+            start_role_id = row[0] if row else None
+            final_start_auto_give = row[1] if row else None
+            boost_role_id = row[2] if row else None
+            final_boost_auto_give = row[3] if row else None
+
+            final_start_role = ctx.guild.get_role(start_role_id)
+            final_boost_role = ctx.guild.get_role(boost_role_id)
+
+            await ctx.followup.send(embed=self._build_bot_info_embed(
+                ctx,
+                app_info,
+                final_start_role,
+                final_start_auto_give,
+                final_boost_role,
+                final_boost_auto_give,
+            ))
+
+        except Exception as err:
+            await ctx.followup.send(embed=self._build_error_embed(str(err)))
 
 
     @commands.slash_command(name="help", description="Getting help using commands")
     async def help_pages(self, ctx):
-        """Отправляет эмбед с информацией о командах бота
-
-        :param ctx: disnake.ApplicationCommandInteraction"""
-
+        """Send embed with information about the bot's commands"""
         await ctx.response.defer(with_message=True, ephemeral=True)
-        embeds = [
-            disnake.Embed(title="⚙️ PAGE 1 ⚙️", description="""**/kick [member] [reason]** - Kick member
-            
-                                                                **/ban [member] [reason]** - Ban member
-                                                                
-                                                                **/unban [member] [reason]** - Unban member
-                                                                
-                                                                **/clear [count]** - Clear messages
-                                                                
-                                                                **/give_role [role] [member]** - Assign a role to a participant""",
-                                                timestamp=datetime.datetime.now(),
-                                                color=config.white),
-            disnake.Embed(title="⚙️ PAGE 2 ⚙️", description="""**/take_role [role] [member]** - Take a role from a participant
-            
-                                                                **/modify_role [role] [new_color] (Specify the color in HEX!) [new_name] [move_after]** - Modify role
-                                                                
-                                                                **/server_info** - Get server information
-                                                                
-                                                                **/user_info [member]** - Get user information
-                                                                
-                                                                **/role_info [role]** - Get role information""",
-                                                timestamp=datetime.datetime.now(),
-                                                color=config.white),
-            disnake.Embed(title="⚙️ PAGE 3 ⚙️", description="""**/channel_info [channel]** - Get channel information
-            
-                                                                **/avatar [user]** - Get avatar user
-                                                                
-                                                                **/auto_role [start_role] [start_auto_give] [boost_role] [boost_auto_give]** - Select a role for those who enter the server or boost it
-                                                                
-                                                                **/info** - Displays information about the bot
-                                                                
-                                                                **/help** - Displays information about commands""",
-                                                timestamp=datetime.datetime.now(),
-                                                color=config.white),
-        ]
 
-        await ctx.followup.send(embed=embeds[0], view=CreatePaginator(embeds=embeds))
-        return
+        embeds: list[disnake.Embed] = []
+
+        for cog_name, cog in self.bot.cogs.items():
+            lines: list[str] = []
+
+            for cmd in cog.get_slash_commands():
+                try:
+                    can_run = await cmd.can_run(ctx)
+                    if not can_run:
+                        continue
+                except commands.CommandError:
+                    continue
+
+                options_str = " ".join(
+                    f"<{opt.name}>" if opt.required else f"[{opt.name}]"
+                    for opt in cmd.options
+                )
+                signature = f"/{cmd.name} {options_str}".strip()
+                lines.append(f"**{signature}** - {cmd.description}")
+
+            if lines:
+                embed = disnake.Embed(
+                    title=f"⚙️ {cog_name.upper()} ⚙️",
+                    description="\n".join(lines),
+                    color=config.white,
+                    timestamp=datetime.datetime.now()
+                    )
+                embeds.append(embed)
+
+        if not embeds:
+            await ctx.followup.send(embed=self._build_error_embed("You don't have access to any commands!")
+            )
+            return
+
+        for index, embed in enumerate(embeds, start=1):
+            embed.set_footer(text=f"Page {index}/{len(embeds)}")
+
+        if len(embeds) == 1:
+            await ctx.followup.send(embed=embeds[0])
+        else:
+            await ctx.followup.send(embed=embeds[0], view=CreatePaginator(embeds=embeds))
 
 
 def setup(bot):
-    """Загружает модуль"""
+    """Load a module"""
     bot.add_cog(General(bot))

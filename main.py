@@ -1,21 +1,34 @@
 import os
 import datetime
 from disnake.ext.commands import InteractionBot
+from dotenv import load_dotenv
 import config
-import disnake
 import sqlite3
+import disnake
 
+load_dotenv()
 
-
-intents = disnake.Intents.default()
 bot = InteractionBot(intents=disnake.Intents.all(), activity=disnake.Game(name="/help"))
-version = '1.0.0'
+version = '1.0.1'
 db = sqlite3.connect('Loona_bot.db')
+db.cursor()
+db.execute("""CREATE TABLE IF NOT EXISTS guild_settings (start_role_id INTEGER, start_auto_give STRING,
+boost_role_id INTEGER, boost_auto_give STRING, guild_id INTEGER PRIMARY KEY)""")
+db.commit()
 
+def _build_error_embed(err: Exception | str) -> disnake.Embed:
+    return disnake.Embed(
+        title='⚠️ ERROR! ⚠️',
+        description=f"**{err}**",
+        color=config.red,
+        timestamp=datetime.datetime.now()
+    )
 
 @bot.event
 async def on_ready():
-    """Выдает уведомления в терминал о загруженных модулях и подключениях, так же подключает модули из папки cogs"""
+    """Load cog extensions and log startup status once the bot is ready"""
+
+    bot.app_info = await bot.application_info()
 
     print(f'{bot.user} Online! ' + f'V {version}')
 
@@ -25,203 +38,117 @@ async def on_ready():
             print(f'Extension {file[:-3]} loaded!')
     if db:
         print(f'Database connected!')
-    return
 
 
 @bot.event
-async def on_member_join(member):
-    """Выдает роль и уведомление в системный канал при входе участника на сервер
-
-    :arg: member
-    :return: None"""
+async def on_member_join(member: disnake.Member) -> None:
+    """Assign a start role and send a welcome message when a member joins"""
+    guild = member.guild
+    system_channel = guild.system_channel
+    can_send_welcome = (
+        system_channel is not None
+        and system_channel.permissions_for(guild.me).view_channel
+        and system_channel.permissions_for(guild.me).send_messages
+    )
 
     try:
-        system_channel = member.guild.system_channel
-        c = db.cursor()
-        server_name = member.guild.name
-        server_name_no_space = server_name.replace(" ", "")
-        c.execute("""CREATE TABLE IF NOT EXISTS {} (start_role_id INTEGER, start_auto_give STRING, boost_role_id INTEGER, boost_auto_give STRING)""".format(server_name_no_space))
-        db.commit()
-        select_start_role = c.execute("""SELECT start_role_id FROM {}""".format(server_name_no_space)).fetchone()
-        select_start_auto_give = c.execute("""SELECT start_auto_give FROM {}""".format(server_name_no_space)).fetchone()
-        start_role_on_server = disnake.utils.get(member.guild.roles, id=select_start_role[0])
-        permissions = system_channel.permissions_for(member.guild.me)
+        cursor = db.cursor()
+        cursor.execute(
+            "SELECT start_role_id, start_auto_give FROM guild_settings WHERE guild_id = ?",
+            (guild.id,),
+        )
+        row = cursor.fetchone()
+        if row and row[1] == "Enabled":
+            role = guild.get_role(row[0])
+            if role is not None:
+                await member.add_roles(role)
 
-        embed_join = disnake.Embed(
-            description=f'**Welcome: {member.mention}**',
-            color=config.white,
-            timestamp=datetime.datetime.now())
+            elif can_send_welcome:
+                await system_channel.send(
+                    embed=_build_error_embed("The start_role is missing from the auto-giving"))
 
-        if (select_start_auto_give[0] == "Enabled"
-        and system_channel is not None
-        and start_role_on_server is not None
-        and permissions.view_channel is True):
-            await member.add_roles(disnake.utils.get(member.guild.roles, id=select_start_role[0]))
-            embed_join.set_image(url=config.join_art)
-            await system_channel.send(embed=embed_join)
-            return
-        elif (select_start_auto_give[0] == "Enabled"
-        and system_channel is not None
-        and start_role_on_server is not None
-        and permissions.view_channel is False):
-            await member.add_roles(disnake.utils.get(member.guild.roles, id=select_start_role[0]))
-            return
-        elif (select_start_auto_give[0] == "Enabled"
-        and system_channel is not None
-        and start_role_on_server is None
-        and permissions.view_channel is True):
-            embed_join.set_image(url=config.join_art)
-            await system_channel.send(embed=embed_join)
-            await system_channel.send(embed=disnake.Embed(title='⚠️ ERROR! ⚠️',
-                                                          description=f"**The start_role is missing from the auto-giving**",
-                                                          color=config.red,
-                                                          timestamp=datetime.datetime.now()))
-            return
-        elif (select_start_auto_give[0] == "Enabled"
-        and system_channel is None):
-            await member.add_roles(disnake.utils.get(member.guild.roles, id=select_start_role[0]))
-            return
-        elif (select_start_auto_give[0] == "Disabled"
-        and system_channel is not None):
-            embed_join.set_image(url=config.join_art)
-            await system_channel.send(embed=embed_join)
-            return
-        elif (select_start_auto_give[0] == "Disabled"
-        and system_channel is None):
-            pass
-    except Exception as e:
-        system_channel = member.guild.system_channel
-        permissions = system_channel.permissions_for(member.guild.me)
-        if (system_channel is not None
-        and permissions.view_channel is True):
-            error_embed = disnake.Embed(title='⚠️ ERROR! ⚠️',
-                                        description=f'**{e}**',
-                                        color=config.red,
-                                        timestamp=datetime.datetime.now())
-            await system_channel.send(embed=error_embed)
-            return
-        elif system_channel is None:
-            pass
+        if can_send_welcome:
+            embed_welcome = disnake.Embed(
+                description=f'**Welcome: {member.mention}**',
+                color=config.white,
+                timestamp=datetime.datetime.now(),
+            )
+            embed_welcome.set_image(url=config.join_art)
+            await system_channel.send(embed=embed_welcome)
+
+    except Exception as err:
+        if can_send_welcome:
+            await system_channel.send(embed=_build_error_embed(err))
 
 
 @bot.event
-async def on_member_remove(member):
-    """Выдает уведомление в системный канал на сервере, когда кто то выходит из него
+async def on_member_remove(member) -> None:
+    """Sends a notification to the channel when a member is removed"""
 
-    :param member:
-    :return: None"""
+    if member.id == bot.user.id:
+        return
+
+    guild = member.guild
+    system_channel = guild.system_channel
+    if system_channel is None:
+        return
+
+    permissions = system_channel.permissions_for(guild.me)
+    if not (permissions.view_channel and permissions.send_messages):
+        return
 
     try:
-        system_channel = member.guild.system_channel
-        permissions = system_channel.permissions_for(member.guild.me)
-        if (system_channel is not None
-        and permissions.view_channel is True):
-            embed_remove = disnake.Embed(
-                description=f'**Member: {member.mention} is now being removed**',
-                color=config.red,
-                timestamp=datetime.datetime.now())
-            embed_remove.set_image(url=config.remove_art)
-            await system_channel.send(embed=embed_remove)
-            return
-        elif system_channel is None:
-            pass
-        elif member.id == bot.user.id:
-            pass
-    except Exception as e:
-        system_channel = member.guild.system_channel
-        permissions = system_channel.permissions_for(member.guild.me)
-        if (system_channel is not None
-        and permissions.view_channel):
-            error_embed = disnake.Embed(title='⚠️ ERROR! ⚠️',
-                                        description=f'**{e}**',
-                                        color=config.red,
-                                        timestamp=datetime.datetime.now())
-            await system_channel.send(embed=error_embed)
-            return
-        elif system_channel is None:
-            pass
-        elif permissions.view_channel is None:
-            pass
+        embed_remove = disnake.Embed(
+            description=f'Member: {member.mention} is now being removed',
+            color=config.red,
+            timestamp=datetime.datetime.now(),
+        )
+        embed_remove.set_image(url=config.remove_art)
+        await system_channel.send(embed=embed_remove)
+
+    except Exception as err:
+        await system_channel.send(embed=_build_error_embed(err))
 
 
 @bot.event
-async def premium_guild_subscription(member):
-    """Выдает роль и уведомление в системный канал при бусте сервера участником
+async def on_member_update(before, after) -> None:
+    """Sends a notification to a channel if someone boosts the Discord server"""
+    if not (before.premium_since is None and after.premium_since is not None): return
 
-    :arg: member
-    :return: None"""
-
+    guild = after.guild
+    system_channel = guild.system_channel
+    can_send_boost = (
+        system_channel is not None
+        and system_channel.permissions_for(guild.me).view_channel
+        and system_channel.permissions_for(guild.me).send_messages
+    )
     try:
-        system_channel = member.guild.system_channel
-        c = db.cursor()
-        server_name = member.guild.name
-        server_name_no_space = server_name.replace(" ", "")
-        c.execute("""CREATE TABLE IF NOT EXISTS {} (start_role_id INTEGER, start_auto_give STRING, boost_role_id INTEGER, boost_auto_give STRING)""".format(server_name_no_space))
-        db.commit()
-        select_boost_role = c.execute("""SELECT boost_role_id FROM {}""".format(server_name_no_space)).fetchone()
-        select_boost_auto_give = c.execute("""SELECT boost_auto_give FROM {}""".format(server_name_no_space)).fetchone()
-        boost_role_on_server = disnake.utils.get(member.guild.roles, id=select_boost_role[0])
-        permissions = system_channel.permissions_for(member.guild.me)
-        
-        embed_boost = disnake.Embed(title=f'Thanks for boosting our guild!',
-                                    description=f'**Member: {member.mention} is now being boosted by {member.guild.name}!**',
-                                    color=config.pink,
-                                    timestamp=datetime.datetime.now())
+        cursor = db.cursor()
+        cursor.execute(
+            "SELECT boost_role_id, boost_auto_give FROM guild_settings WHERE guild_id = ?",
+            (guild.id,),
+        )
+        row = cursor.fetchone()
+        if row and row[1] == "Enabled":
+            role = guild.get_role(row[0])
+            if role is not None:
+                await after.add_roles(role)
 
-        if (select_boost_auto_give[0] == "Enabled"
-        and system_channel is not None
-        and boost_role_on_server is not None
-        and permissions.view_channel is True):
-            await member.add_roles(disnake.utils.get(member.guild.roles, id=select_boost_role[0]))
+            elif can_send_boost:
+                await system_channel.send(
+                    embed=_build_error_embed("The boost_role is missing from the auto-giving"))
+
+        if can_send_boost:
+            embed_boost = disnake.Embed(title=f'Thanks for boosting our guild!',
+                                        description=f'**Member: {after.mention} is now being boosted by {after.guild.name}!**',
+                                        color=config.pink,
+                                        timestamp=datetime.datetime.now(),
+            )
             embed_boost.set_image(url=config.boost_art)
             await system_channel.send(embed=embed_boost)
-            return
-        elif (select_boost_auto_give[0] == "Enabled"
-        and system_channel is not None
-        and boost_role_on_server is not None
-        and permissions.view_channel is False):
-            await member.add_roles(disnake.utils.get(member.guild.roles, id=select_boost_role[0]))
-            return
-        elif (select_boost_auto_give[0] == "Enabled"
-        and system_channel is not None
-        and boost_role_on_server is None
-        and permissions.view_channel is True):
-            embed_boost.set_image(url=config.boost_art)
-            await system_channel.send(embed=embed_boost)
-            await system_channel.send(embed=disnake.Embed(title='⚠️ ERROR! ⚠️',
-                                                          description=f"**The start_role is missing from the auto-giving**",
-                                                          color=config.red,
-                                                          timestamp=datetime.datetime.now()))
-            return
-        elif (select_boost_auto_give[0] == "Enabled"
-              and system_channel is None):
-            await member.add_roles(disnake.utils.get(member.guild.roles, id=select_boost_role[0]))
-            return
-        elif (select_boost_auto_give[0] == "Disabled"
-              and system_channel is not None):
-            embed_boost.set_image(url=config.boost_art)
-            await system_channel.send(embed=embed_boost)
-            return
-        elif (select_boost_auto_give[0] == "Disabled"
-              and system_channel is None):
-            pass
-    except Exception as e:
-        system_channel = member.guild.system_channel
-        permissions = system_channel.permissions_for(member.guild.me)
-        if (system_channel is not None
-                and permissions.view_channel is True):
-            error_embed = disnake.Embed(title='⚠️ ERROR! ⚠️',
-                                        description=f'**{e}**',
-                                        color=config.red,
-                                        timestamp=datetime.datetime.now())
-            await system_channel.send(embed=error_embed)
-            return
-        elif system_channel is None:
-            pass
 
+    except Exception as err:
+        if can_send_boost:
+            await system_channel.send(embed=_build_error_embed(err))
 
-if __name__ == '__main__':
-    def run():
-        bot.run(os.environ.get('DISCORD_TOKEN'))
-
-    run()
+bot.run(os.getenv('DISCORD_TOKEN'))

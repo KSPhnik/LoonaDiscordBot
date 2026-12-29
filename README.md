@@ -67,10 +67,10 @@ docker build -t loona-bot .
 
 **Linux / macOS:**
 ```bash
-docker run -d --env-file .env -v "\$(pwd)/data:/app/data" --name loona-bot loona-bot
+docker run -d --env-file .env -v "$(pwd)/data:/app/data" --name loona-bot loona-bot
 ```
 
 **Windows (PowerShell):**
 ```powershell
-docker run -d --env-file .env -v "\${PWD}/data:/app/data" --name loona-bot loona-bot
+docker run -d --env-file .env -v "${PWD}/data:/app/data" --name loona-bot loona-bot
 ```

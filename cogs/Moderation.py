@@ -28,6 +28,16 @@ class Moderation(commands.Cog):
             timestamp=datetime.datetime.now(),
         )
 
+    @staticmethod
+    def _build_error_embed(err: str) -> disnake.Embed:
+        """Create a standardized error embed"""
+        return disnake.Embed(
+            title='⚠️ ERROR! ⚠️',
+            description=f"**{err}**",
+            color=config.red,
+            timestamp=datetime.datetime.now(),
+        )
+
     async def _can_manage_role(
             self, ctx: disnake.AppCmdInter, role: disnake.Role
     ) -> bool:
@@ -71,45 +81,49 @@ class Moderation(commands.Cog):
         """Kick a selected member from the server and send a confirmation embed"""
         await ctx.response.defer(with_message=True, ephemeral=True)
 
-        if member == ctx.author:
-            await ctx.followup.send(embed=self._build_warning_embed("You cannot kick yourself!")
-            )
-            return
-
-        if member.bot:
-            await ctx.followup.send(embed=self._build_warning_embed("You can't kick a bot!")
-            )
-            return
-
-        if ctx.author != ctx.guild.owner and member.top_role >= ctx.author.top_role:
-            await ctx.followup.send(
-                embed=self._build_warning_embed(
-                    "You can't kick someone who has a higher or equal role than you!"
+        try:
+            if member == ctx.author:
+                await ctx.followup.send(embed=self._build_warning_embed("You cannot kick yourself!")
                 )
-            )
-            return
+                return
 
-        if member.top_role >= ctx.guild.me.top_role:
-            await ctx.followup.send(
-                embed=self._build_warning_embed(
-                    "I can't kick this user because their role is higher than mine!"
+            if member.bot:
+                await ctx.followup.send(embed=self._build_warning_embed("You can't kick a bot!")
                 )
+                return
+
+            if ctx.author != ctx.guild.owner and member.top_role >= ctx.author.top_role:
+                await ctx.followup.send(
+                    embed=self._build_warning_embed(
+                        "You can't kick someone who has a higher or equal role than you!"
+                    )
+                )
+                return
+
+            if member.top_role >= ctx.guild.me.top_role:
+                await ctx.followup.send(
+                    embed=self._build_warning_embed(
+                        "I can't kick this user because their role is higher than mine!"
+                    )
+                )
+                return
+
+            await member.kick(reason=reason)
+
+            kick_embed = disnake.Embed(
+                title='Moderation | Kicked!',
+                description=(f'Kicked member: {member.mention}** \n'
+                             f'**Who kicked: {ctx.author.mention}** \n'
+                             f'**Reason: {reason}** \n'
+                ),
+                color=config.black,
+                timestamp=datetime.datetime.now(),
             )
-            return
+            kick_embed.set_image(url=config.kick_art)
+            await ctx.followup.send(embed=kick_embed)
 
-        await member.kick(reason=reason)
-
-        kick_embed = disnake.Embed(
-            title='Moderation | Kicked!',
-            description=(f'Kicked member: {member.mention}** \n'
-                         f'**Who kicked: {ctx.author.mention}** \n'
-                         f'**Reason: {reason}** \n'
-            ),
-            color=config.black,
-            timestamp=datetime.datetime.now(),
-        )
-        kick_embed.set_image(url=config.kick_art)
-        await ctx.followup.send(embed=kick_embed)
+        except Exception as err:
+            await ctx.followup.send(embed=self._build_error_embed(str(err)))
 
 
     @commands.slash_command(name="unban", description="Unbans a user")
@@ -126,30 +140,34 @@ class Moderation(commands.Cog):
         """Unban a selected user from the server and send a confirmation embed."""
         await ctx.response.defer(with_message=True, ephemeral=True)
 
-        if member == ctx.author:
-            await ctx.followup.send(embed=self._build_warning_embed("You can't unban yourself!"))
-            return
-
         try:
-            await ctx.guild.unban(member, reason=reason)
-        except disnake.NotFound:
-            await ctx.followup.send(
-                embed=self._build_warning_embed("This user is not banned on this server!")
-            )
+            if member == ctx.author:
+                await ctx.followup.send(embed=self._build_warning_embed("You can't unban yourself!"))
+                return
+
+            try:
+                await ctx.guild.unban(member, reason=reason)
+            except disnake.NotFound:
+                await ctx.followup.send(
+                    embed=self._build_warning_embed("This user is not banned on this server!")
+                )
+                return
+
+
+            unban_embed = disnake.Embed(
+                title='Moderation | Unbanned!',
+                description=(
+                    f'**Unbanned member: {member.mention}** \n'
+                    f'**Who unbanned: {ctx.author.mention}** \n'
+                    f'**Reason: {reason}** \n'),
+                color=config.white,
+                timestamp=datetime.datetime.now())
+            unban_embed.set_image(url=config.unban_art)
+            await ctx.followup.send(embed=unban_embed)
             return
 
-
-        unban_embed = disnake.Embed(
-            title='Moderation | Unbanned!',
-            description=(
-                f'**Unbanned member: {member.mention}** \n'
-                f'**Who unbanned: {ctx.author.mention}** \n'
-                f'**Reason: {reason}** \n'),
-            color=config.white,
-            timestamp=datetime.datetime.now())
-        unban_embed.set_image(url=config.unban_art)
-        await ctx.followup.send(embed=unban_embed)
-        return
+        except Exception as err:
+            await ctx.followup.send(embed=self._build_error_embed(str(err)))
 
 
     @commands.slash_command(name="timeout", description="Timeout a member")
@@ -175,61 +193,65 @@ class Moderation(commands.Cog):
         """Temporarily mute a selected member for a specified duration."""
         await ctx.response.defer(with_message=True, ephemeral=True)
 
-        if member == ctx.author:
-            await ctx.followup.send(embed=self._build_warning_embed("You can't timeout yourself!")
-            )
-            return
-
-        if member.bot:
-            await ctx.followup.send(embed=self._build_warning_embed("You can't timeout a bot!")
-            )
-            return
-
-        if member.guild_permissions.administrator:
-            await ctx.followup.send(
-                embed=self._build_warning_embed("You can't timeout an administrator!"
+        try:
+            if member == ctx.author:
+                await ctx.followup.send(embed=self._build_warning_embed("You can't timeout yourself!")
                 )
-            )
-            return
+                return
 
-        if member.guild != ctx.guild.owner and member.top_role >= ctx.author.top_role:
-            await ctx.followup.send(
-                embed=self._build_warning_embed(
-                    "You can't timeout someone who has a higher or equal role than you!"
+            if member.bot:
+                await ctx.followup.send(embed=self._build_warning_embed("You can't timeout a bot!")
                 )
-            )
-            return
+                return
 
-        if member.top_role >= ctx.guild.me.top_role:
-            await ctx.followup.send(
-                embed=self._build_warning_embed(
-                    "I can't timeout this user because their role is higher than mine!"
+            if member.guild_permissions.administrator:
+                await ctx.followup.send(
+                    embed=self._build_warning_embed("You can't timeout an administrator!"
+                    )
                 )
-            )
-            return
+                return
 
-        total_seconds = duration * TIME_MULTIPLIERS[duration_unit]
-        if total_seconds > MAX_TIMEOUT_SECONDS:
-            await ctx.followup.send(
-                embed=self._build_warning_embed(
-                    "Timeout duration cannot exceed 28 days!"
+            if member.guild != ctx.guild.owner and member.top_role >= ctx.author.top_role:
+                await ctx.followup.send(
+                    embed=self._build_warning_embed(
+                        "You can't timeout someone who has a higher or equal role than you!"
+                    )
                 )
-            )
-            return
+                return
 
-        await member.timeout(duration=total_seconds, reason=reason)
+            if member.top_role >= ctx.guild.me.top_role:
+                await ctx.followup.send(
+                    embed=self._build_warning_embed(
+                        "I can't timeout this user because their role is higher than mine!"
+                    )
+                )
+                return
 
-        timeout_member_embed = disnake.Embed(
-            title='Moderation | Timeout!',
-            description=(
-                f'**Member in timeout: {member.mention}** \n'
-                f'**Who gave the timeout: {ctx.author.mention}** \n'
-                f'**Reason: {reason}** \n'
-                f'**Time: {duration} {duration_unit}**'),
-            color=config.black,
-            timestamp=datetime.datetime.now())
+            total_seconds = duration * TIME_MULTIPLIERS[duration_unit]
+            if total_seconds > MAX_TIMEOUT_SECONDS:
+                await ctx.followup.send(
+                    embed=self._build_warning_embed(
+                        "Timeout duration cannot exceed 28 days!"
+                    )
+                )
+                return
 
-        await ctx.followup.send(embed=timeout_member_embed)
+            await member.timeout(duration=total_seconds, reason=reason)
+
+            timeout_member_embed = disnake.Embed(
+                title='Moderation | Timeout!',
+                description=(
+                    f'**Member in timeout: {member.mention}** \n'
+                    f'**Who gave the timeout: {ctx.author.mention}** \n'
+                    f'**Reason: {reason}** \n'
+                    f'**Time: {duration} {duration_unit}**'),
+                color=config.black,
+                timestamp=datetime.datetime.now())
+
+            await ctx.followup.send(embed=timeout_member_embed)
+
+        except Exception as err:
+            await ctx.followup.send(embed=self._build_error_embed(str(err)))
 
 
     @commands.slash_command(name="clear", description="Clears the messages")
@@ -247,15 +269,19 @@ class Moderation(commands.Cog):
         """Delete a specified number of messages in the current channel."""
         await ctx.response.defer(with_message=True, ephemeral=True)
 
-        await ctx.channel.purge(limit=count)
+        try:
+            await ctx.channel.purge(limit=count)
 
-        clear_embed = disnake.Embed(
-            title='Moderation | Clear',
-            description=f'**Member: {ctx.author.mention} clear {count} messages**',
-            color=config.white,
-            timestamp=datetime.datetime.now(),
-        )
-        await ctx.followup.send(embed=clear_embed)
+            clear_embed = disnake.Embed(
+                title='Moderation | Clear',
+                description=f'**Member: {ctx.author.mention} clear {count} messages**',
+                color=config.white,
+                timestamp=datetime.datetime.now(),
+            )
+            await ctx.followup.send(embed=clear_embed)
+
+        except Exception as err:
+            await ctx.followup.send(embed=self._build_error_embed(str(err)))
 
 
     @commands.slash_command(name="give_role", description="Gives a role")
@@ -269,46 +295,50 @@ class Moderation(commands.Cog):
     ) -> None:
         """Assign a specified role to a guild member."""
         await ctx.response.defer(with_message=True, ephemeral=True)
+        try:
 
-        if role.is_default() or role.managed:
-            await ctx.followup.send(
-                embed=self._build_warning_embed(
-                    "This role cannot be assigned manually!"
+            if role.is_default() or role.managed:
+                await ctx.followup.send(
+                    embed=self._build_warning_embed(
+                        "This role cannot be assigned manually!"
+                    )
                 )
-            )
-            return
+                return
 
-        if ctx.author != ctx.guild.owner and role >= ctx.author.top_role:
-            await ctx.followup.send(
-                embed=self._build_warning_embed(
-                    "You can't assign a role that is higher or equal to your top role!"
+            if ctx.author != ctx.guild.owner and role >= ctx.author.top_role:
+                await ctx.followup.send(
+                    embed=self._build_warning_embed(
+                        "You can't assign a role that is higher or equal to your top role!"
+                    )
                 )
-            )
-            return
+                return
 
-        if role >= ctx.guild.me.top_role:
-            await ctx.followup.send(
-                embed=self._build_warning_embed(
-                    "I can't assign this role because it is higher or equal to my top role!"
+            if role >= ctx.guild.me.top_role:
+                await ctx.followup.send(
+                    embed=self._build_warning_embed(
+                        "I can't assign this role because it is higher or equal to my top role!"
+                    )
                 )
-            )
 
-        if role in member.roles:
-            await ctx.followup.send(
-                embed=self._build_warning_embed(
-                    f"{member.mention} already has the {role.mention} role."
+            if role in member.roles:
+                await ctx.followup.send(
+                    embed=self._build_warning_embed(
+                        f"{member.mention} already has the {role.mention} role."
+                    )
                 )
+                return
+
+            await member.add_roles(role, reason=f"Granted by {ctx.author}")
+
+            give_role_embed = disnake.Embed(title='Moderation | Give role',
+                                            description=f'**Role: {role.mention} granted to {member.mention}**',
+                                            color=config.white,
+                                            timestamp=datetime.datetime.now(),
             )
-            return
+            await ctx.followup.send(embed=give_role_embed)
 
-        await member.add_roles(role, reason=f"Granted by {ctx.author}")
-
-        give_role_embed = disnake.Embed(title='Moderation | Give role',
-                                        description=f'**Role: {role.mention} granted to {member.mention}**',
-                                        color=config.white,
-                                        timestamp=datetime.datetime.now(),
-        )
-        await ctx.followup.send(embed=give_role_embed)
+        except Exception as err:
+            await ctx.followup.send(embed=self._build_error_embed(str(err)))
 
 
     @commands.slash_command(name="take_role", description="Takes a role")
@@ -324,26 +354,30 @@ class Moderation(commands.Cog):
         """Remove a specified role from a guild member."""
         await ctx.response.defer(with_message=True, ephemeral=True)
 
-        if not await self._can_manage_role(ctx, role):
-            return
+        try:
+            if not await self._can_manage_role(ctx, role):
+                return
 
-        if role not in member.roles:
-            await ctx.followup.send(
-                embed=self._build_warning_embed(
-                    f"{member.mention} doesn't have the {role.mention} role."
+            if role not in member.roles:
+                await ctx.followup.send(
+                    embed=self._build_warning_embed(
+                        f"{member.mention} doesn't have the {role.mention} role."
+                    )
                 )
+                return
+
+            await member.remove_roles(role, reason=f"Removed by {ctx.author}")
+
+            take_role_embed = disnake.Embed(
+                title='Moderation | Take role',
+                description=f'Role: {role.mention} taken away a {member.mention}',
+                color=config.white,
+                timestamp=datetime.datetime.now(),
             )
-            return
+            await ctx.followup.send(embed=take_role_embed)
 
-        await member.remove_roles(role, reason=f"Removed by {ctx.author}")
-
-        take_role_embed = disnake.Embed(
-            title='Moderation | Take role',
-            description=f'Role: {role.mention} taken away a {member.mention}',
-            color=config.white,
-            timestamp=datetime.datetime.now(),
-        )
-        await ctx.followup.send(embed=take_role_embed)
+        except Exception as err:
+            await ctx.followup.send(embed=self._build_error_embed(str(err)))
 
 
     @commands.slash_command(name="modify_role", description="Modify a role")
@@ -368,100 +402,77 @@ class Moderation(commands.Cog):
         """Modify a role's name, color, or hierarchy position."""
         await ctx.response.defer(with_message=True, ephemeral=True)
 
-        if not await self._can_manage_role(ctx, role):
-            return
-
-        if new_name is None and new_color is None and move_after is None:
-            await ctx.followup.send(
-                embed=self._build_warning_embed(
-                    "Please specify at least one parameter to modify!"
-                )
-            )
-            return
-
-        edit_kwargs: dict = {"**reason**": f"**Modified by {ctx.author}"}
-        changes_log: list[str] = []
-
-        if new_name is not None:
-            edit_kwargs["name"] = new_name
-            changes_log.append(f"**New name: {new_name}**")
-
-        if new_color is not None:
-            cleaned_hex = new_color.strip().lstrip("#")
-            if len(cleaned_hex) not in (3, 6):
-                await ctx.followup.send(
-                    embed=self._build_warning_embed(
-                        "Enter a valid HEX color (3 or 6 characters, e.g. #FF5733)!"
-                    )
-                )
+        try:
+            if not await self._can_manage_role(ctx, role):
                 return
-            try:
-                if len(cleaned_hex) == 3:
-                    cleaned_hex = "".join(ch * 2 for ch in cleaned_hex)
-                edit_kwargs["color"] = disnake.Color(int(cleaned_hex, 16))
-                changes_log.append(f"New color: #{cleaned_hex.upper()}")
-            except ValueError:
+
+            if new_name is None and new_color is None and move_after is None:
                 await ctx.followup.send(
                     embed=self._build_warning_embed(
-                        "Invalid HEX color format. Use digits 0-9 and letters A-F!"
+                        "Please specify at least one parameter to modify!"
                     )
                 )
                 return
 
-            if move_after is not None:
-                if move_after.is_default():
+            edit_kwargs: dict = {"**reason**": f"**Modified by {ctx.author}"}
+            changes_log: list[str] = []
+
+            if new_name is not None:
+                edit_kwargs["name"] = new_name
+                changes_log.append(f"**New name: {new_name}**")
+
+            if new_color is not None:
+                cleaned_hex = new_color.strip().lstrip("#")
+                if len(cleaned_hex) not in (3, 6):
                     await ctx.followup.send(
                         embed=self._build_warning_embed(
-                            "Cannot place a role below @everyone!"
+                            "Enter a valid HEX color (3 or 6 characters, e.g. #FF5733)!"
                         )
                     )
                     return
-                if not await self._can_manage_role(ctx, move_after):
+                try:
+                    if len(cleaned_hex) == 3:
+                        cleaned_hex = "".join(ch * 2 for ch in cleaned_hex)
+                    edit_kwargs["color"] = disnake.Color(int(cleaned_hex, 16))
+                    changes_log.append(f"New color: #{cleaned_hex.upper()}")
+                except ValueError:
+                    await ctx.followup.send(
+                        embed=self._build_warning_embed(
+                            "Invalid HEX color format. Use digits 0-9 and letters A-F!"
+                        )
+                    )
                     return
 
-                new_position = max(1, move_after.position - 1)
-                edit_kwargs["position"] = new_position
-                changes_log.append(f"Moved below: {move_after.mention}")
+                if move_after is not None:
+                    if move_after.is_default():
+                        await ctx.followup.send(
+                            embed=self._build_warning_embed(
+                                "Cannot place a role below @everyone!"
+                            )
+                        )
+                        return
+                    if not await self._can_manage_role(ctx, move_after):
+                        return
 
-            await role.edit(**edit_kwargs)
+                    new_position = max(1, move_after.position - 1)
+                    edit_kwargs["position"] = new_position
+                    changes_log.append(f"Moved below: {move_after.mention}")
 
-            modify_embed = (disnake.Embed(
-                title=f'Moderation | Role modify',
-                description=(
-                    f'**Role: {new_name} modified** \n'
-                    f'**Role moved after: {move_after.mention}** \n'
-                ),
-                color=config.white,
-                timestamp=datetime.datetime.now()),
-            )
-            await ctx.followup.send(embed=modify_embed)
+                await role.edit(**edit_kwargs)
 
+                modify_embed = (disnake.Embed(
+                    title=f'Moderation | Role modify',
+                    description=(
+                        f'**Role: {new_name} modified** \n'
+                        f'**Role moved after: {move_after.mention}** \n'
+                    ),
+                    color=config.white,
+                    timestamp=datetime.datetime.now()),
+                )
+                await ctx.followup.send(embed=modify_embed)
 
-async def cog_slash_command_error(
-        ctx: disnake.GuildCommandInteraction,
-        error: commands.CommandError
-) -> None:
-    """Handle slash command errors for all commands in this cog."""
-    if isinstance(error, commands.MissingPermissions):
-        missing = ",".join(error.missing_permissions)
-        message = f"You don't have the required permissions: **{missing}**."
-    elif isinstance(error, commands.BotMissingPermissions):
-        missing = ",".join(error.missing_permissions)
-        message = f"I don't have the required permissions: **{missing}**."
-    else:
-        raise error
-
-    error_embed = disnake.Embed(
-        title="⚠️ ERROR! ⚠️",
-        description=message,
-        color=config.red,
-        timestamp=datetime.datetime.now(),
-    )
-
-    if ctx.response.is_done():
-        await ctx.followup.send(embed=error_embed, ephemeral=True)
-    else:
-        await ctx.response.send_message(embed=error_embed, ephemeral=True)
+        except Exception as err:
+            await ctx.followup.send(embed=self._build_error_embed(str(err)))
 
 
 def setup(bot):

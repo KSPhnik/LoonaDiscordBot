@@ -1,5 +1,6 @@
 import os
 import datetime
+from disnake.ext import commands
 from disnake.ext.commands import InteractionBot
 from dotenv import load_dotenv
 import config
@@ -150,5 +151,25 @@ async def on_member_update(before, after) -> None:
     except Exception as err:
         if can_send_boost:
             await system_channel.send(embed=_build_error_embed(err))
+
+
+@bot.event
+async def on_slash_command_error(inter: disnake.ApplicationCommandInteraction,
+                                 error: commands.CommandError):
+    if isinstance(error, commands.BotMissingPermissions):
+        perms = ", ".join(error.missing_permissions)
+        msg = f"**❌ The bot does not have sufficient permissions to execute the command: {perms}**"
+    elif isinstance(error, commands.BotMissingPermissions):
+        perms = ", ".join(error.missing_permissions)
+        msg = f"**❌ You do not have sufficient permissions: {perms}**"
+    else:
+        original = getattr(error, "original", error)
+        msg = f"⚠️ An error occurred: `{original}`"
+
+    if inter.response.is_done():
+        await inter.followup.send(msg, ephemeral=True)
+    else:
+        await inter.response.send_message(msg, ephemeral=True)
+
 
 bot.run(os.getenv('DISCORD_TOKEN'))

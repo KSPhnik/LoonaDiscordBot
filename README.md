@@ -56,9 +56,21 @@ A modular Discord moderation and server management bot built with Python and `di
    python main.py
    ```
 
-### Running with Docker
+## Running with Docker
 
+1. Build the image:
 ```bash
 docker build -t loona-bot .
+```
+
+2. Run the container:
+
+**Linux / macOS:**
+```bash
+docker run -d --env-file .env -v "\$(pwd)/data:/app/data" --name loona-bot loona-bot
+```
+
+**Windows (PowerShell):**
+```powershell
 docker run -d --env-file .env -v "\${PWD}/data:/app/data" --name loona-bot loona-bot
 ```

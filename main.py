@@ -66,7 +66,7 @@ async def on_member_join(member: disnake.Member) -> None:
 
             elif can_send_welcome:
                 await system_channel.send(
-                    embed=_build_error_embed("The start_role is missing from the auto-giving"))
+                    embed=_build_error_embed("**The start_role is missing from the auto-giving**"))
 
         if can_send_welcome:
             embed_welcome = disnake.Embed(
@@ -100,7 +100,7 @@ async def on_member_remove(member) -> None:
 
     try:
         embed_remove = disnake.Embed(
-            description=f'Member: {member.mention} is now being removed',
+            description=f'**Member: {member.mention} is now being removed**',
             color=config.red,
             timestamp=datetime.datetime.now(),
         )
@@ -137,7 +137,7 @@ async def on_member_update(before, after) -> None:
 
             elif can_send_boost:
                 await system_channel.send(
-                    embed=_build_error_embed("The boost_role is missing from the auto-giving"))
+                    embed=_build_error_embed("**The boost_role is missing from the auto-giving**"))
 
         if can_send_boost:
             embed_boost = disnake.Embed(title=f'Thanks for boosting our guild!',
